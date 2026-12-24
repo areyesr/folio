@@ -24,6 +24,7 @@ import { chooseLook, hexToRgb, luminance } from './textures.js';
 import { PaperMaps } from './papermaps.js';
 import { fromType, reliefOf, resolvePaper, loadLibraryPaper, saveLibraryPaper, loadLivingWear, saveLivingWear, loadStrongThrough, saveStrongThrough } from './paper.js';
 import { clamp, lerp } from './anim.js';
+import { Entrada } from './entrada.js';
 
 const DEG = Math.PI / 180;
 const FOV = 18;
@@ -139,6 +140,8 @@ class App {
     await this.loadLibrary();
     this.lighting.restore(); // the room light left on last time
     this.ui.syncLight(this.lighting);
+    this.entrada = new Entrada(this); // the library you walk through, over this shelf
+    this.entrada.iniciar();
     store.persist();
     requestAnimationFrame((t) => this.frame(t));
     setTimeout(() => this.reader.warm(), 1500); // the open book's parts and shaders, before the first one opens
@@ -456,6 +459,7 @@ class App {
     this.shelf.setLayout(L, selectId, { animate });
     this.titles.set(this.shelf.entries.map((e) => e.meta));
     this.ui.setSortLabel(this.arrangeLabel());
+    this.entrada?.refrescar();
   }
 
   arrangeLabel() {
@@ -741,6 +745,7 @@ class App {
 
   selectBook(id) {
     if (this.reader.isOpen) return;
+    if (this.entrada?.abierta) return void this.entrada.irA(id);
     this.shelf.selectById(id);
   }
 
@@ -761,6 +766,8 @@ class App {
   openBookById(id, page) {
     const meta = this.metas.find((m) => m.id === id);
     if (!meta) return;
+    const deLaSala = this.entrada?.abierta;
+    this.entrada?.ocultar();
     if (this.reader.isOpen) {
       if (this.reader.meta.id === id) {
         if (page) this.reader.goToPage(page);
@@ -773,6 +780,7 @@ class App {
     // opened at a page: where you were reading is kept to go back to
     this.pending = { id, at: page || null };
     this.selectBook(id);
+    if (deLaSala) this.shelf.select(this.shelf.pTarget, { instant: true }); // it was already picked: no glide along the shelf
   }
 
   async onReaderClosed(entry) {
@@ -800,7 +808,7 @@ class App {
       const { id, page } = this.pending;
       this.pending = null;
       this.openBookById(id, page);
-    }
+    } else if (this.entrada?.activa && !this.reader.isOpen) this.entrada.mostrar(entry && entry.meta.id); // back to where it stands
   }
 
   async updateMeta(meta, { retexture = false } = {}) {
@@ -808,6 +816,7 @@ class App {
     if (retexture) {
       this.shelf.refreshEntry(meta);
       this.titles.set(this.shelf.entries.map((e) => e.meta));
+      this.entrada?.refrescar();
     }
     this.invalidate();
   }
@@ -1126,7 +1135,7 @@ class App {
     files = files.filter((f) => !back.includes(f));
     if (!files.length) return this.imports;
     // in the bookcase, new books go onto the shelf you are looking at (now, not when their turn comes)
-    const shelfId = this.shelf.mode === 'case' ? this.shelf.row.shelfId : null;
+    const shelfId = this.entrada?.abierta ? this.entrada.seccionActual() : this.shelf.mode === 'case' ? this.shelf.row.shelfId : null;
     return this.queueImport(files.length, () => this.takeFiles(files, shelfId));
   }
 
@@ -1466,6 +1475,7 @@ class App {
       return;
     }
     const plain = !e.ctrlKey && !e.metaKey;
+    if (this.entrada?.abierta && this.entrada.tecla(e)) return;
     if (plain && (e.key === 'l' || (e.key === 'c' && this.reader.isOpen))) {
       this.ui.toggleLightPop();
       e.preventDefault();
